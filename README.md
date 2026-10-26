@@ -294,6 +294,7 @@ After changing mode or chunking, run `kb_manage {action:"reindex", full:true}` (
 - Encryption has **no recovery**: a lost passphrase means the corpus is unreadable forever; try the cycle on a small throwaway folder first.
 - Metadata is plain by default (titles, tags, summaries, filenames, `CATALOG.md`); enable metadata encryption to hide them, at the cost of direct browsing.
 - RBAC is a same-machine identity layer, not tenant isolation; use separate roots and system accounts per trust boundary.
+- **Desktop app: the window rejects external file drops.** In the DeepSeek Harness desktop shell an external file drag shows the "no drop" cursor across the whole window and no `drop` event ever reaches the page, so the panel's drop zone cannot accept files — it already takes the drag over in the capture phase and sets `dropEffect = 'copy'`, which is not enough because the rejection happens above the page. Use the **Browse…** button in Import instead, copy files into `<root>/inbox/` for the watcher, or run `node kb.mjs import <folder>`. A browser-served Web GUI, where the page owns the drag, may behave normally.
 
 ## Development & tests
 

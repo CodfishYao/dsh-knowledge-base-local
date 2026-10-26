@@ -25,7 +25,7 @@ window.__ModuleLoader__.load({
     const NS = 'dsh-knowledge-base-local'
     const STYLE_ID = 'kb-panel-styles'
     /** Bumped on every visual revision so the running build is identifiable. */
-    const PANEL_BUILD = 'v1.2.5 · 2026-10-18'
+    const PANEL_BUILD = 'v1.2.6 · 2026-10-26'
 
     const DICT = {
       zh: {
@@ -93,7 +93,7 @@ window.__ModuleLoader__.load({
         prev: '上一页',
         next: '下一页',
         uploadTitle: '上传文件',
-        dropTitle: '把文件拖到这里，或点击选择',
+        dropTitle: '点击选择文件',
         dropHint: '支持 PDF、Word、Excel、PPT 与任意文本；正文自动抽取，原文件留作附件。',
         uploading: '正在上传并抽取…',
         uploadDone: '新增 {n} · 去重 {d} · 失败 {f}',
@@ -290,7 +290,7 @@ window.__ModuleLoader__.load({
         prev: 'Previous',
         next: 'Next',
         uploadTitle: 'Upload files',
-        dropTitle: 'Drop files here, or click to choose',
+        dropTitle: 'Click to choose files',
         dropHint: 'PDF, Word, Excel, PowerPoint and any text file; the body is extracted and the original kept.',
         uploading: 'Uploading and extracting…',
         uploadDone: '{n} new · {d} duplicate · {f} failed',
@@ -948,20 +948,83 @@ window.__ModuleLoader__.load({
     function DropZone({ t, disabled, onFiles, accept }) {
       const [over, setOver] = useState(false)
       const input = useRef(null)
+      const zone = useRef(null)
       // The shell installs document-level drag listeners (ui-attachment/drop-events)
-      // that rewrite dropEffect and claim every drop for the chat composer. Stopping
-      // propagation here keeps this zone's drags private: otherwise the shell's
-      // later handler sets dropEffect='none', Chromium cancels the drop, and no
-      // drop event ever reaches us.
-      const depth = useRef(0)
+      // that rewrite dropEffect and claim every drop for the chat composer. Those run
+      // in the bubble phase, so a React handler can still lose the race; listening in
+      // the CAPTURE phase on the zone itself and stopping propagation there means the
+      // shell never sees this zone's drag at all.
+      const live = useRef({ disabled, onFiles })
+      live.current = { disabled, onFiles }
       const pick = () => { if (!disabled) input.current?.click() }
-      const release = () => {
-        depth.current = 0
-        setOver(false)
-      }
+
+      useEffect(() => {
+        const node = zone.current
+        if (!node) return undefined
+        let depth = 0
+        const reset = () => {
+          depth = 0
+          setOver(false)
+        }
+        // Only file drags are hijacked; text/row drags keep their own behavior.
+        // `dataTransfer.types` is a frozen Array in Chromium but a DOMStringList in
+        // other engines, so probe it without assuming either shape.
+        const isFileDrag = (event) => {
+          const types = event.dataTransfer?.types
+          if (!types) return false
+          if (typeof types.includes === 'function') return types.includes('Files')
+          return Array.prototype.indexOf.call(types, 'Files') >= 0
+        }
+        const onEnter = (event) => {
+          if (!isFileDrag(event)) return
+          event.preventDefault()
+          event.stopPropagation()
+          if (live.current.disabled) return
+          depth += 1
+          setOver(true)
+        }
+        const onOver = (event) => {
+          if (!isFileDrag(event)) return
+          event.preventDefault()
+          event.stopPropagation()
+          if (event.dataTransfer) event.dataTransfer.dropEffect = live.current.disabled ? 'none' : 'copy'
+          if (!live.current.disabled) {
+            depth = Math.max(depth, 1)
+            setOver(true)
+          }
+        }
+        const onLeave = (event) => {
+          if (!isFileDrag(event)) return
+          event.stopPropagation()
+          depth = Math.max(0, depth - 1)
+          if (depth === 0) setOver(false)
+        }
+        const onDropEvent = (event) => {
+          if (!isFileDrag(event)) return
+          event.preventDefault()
+          event.stopPropagation()
+          reset()
+          if (live.current.disabled) return
+          const files = Array.from(event.dataTransfer?.files ?? [])
+          if (files.length > 0) live.current.onFiles(files)
+        }
+        const opts = { capture: true }
+        node.addEventListener('dragenter', onEnter, opts)
+        node.addEventListener('dragover', onOver, opts)
+        node.addEventListener('dragleave', onLeave, opts)
+        node.addEventListener('drop', onDropEvent, opts)
+        return () => {
+          node.removeEventListener('dragenter', onEnter, opts)
+          node.removeEventListener('dragover', onOver, opts)
+          node.removeEventListener('dragleave', onLeave, opts)
+          node.removeEventListener('drop', onDropEvent, opts)
+        }
+      }, [])
+
       return h(
         'div',
         {
+          ref: zone,
           className: `kb-drop${over ? ' kb-drop--over' : ''}`,
           role: 'button',
           tabIndex: disabled ? -1 : 0,
@@ -972,33 +1035,6 @@ window.__ModuleLoader__.load({
               event.preventDefault()
               pick()
             }
-          },
-          onDragEnter: (event) => {
-            event.preventDefault()
-            event.stopPropagation()
-            if (disabled) return
-            depth.current += 1
-            setOver(true)
-          },
-          onDragOver: (event) => {
-            event.preventDefault()
-            event.stopPropagation()
-            if (disabled) return
-            if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
-            if (!over) setOver(true)
-          },
-          onDragLeave: (event) => {
-            event.stopPropagation()
-            depth.current = Math.max(0, depth.current - 1)
-            if (depth.current === 0) setOver(false)
-          },
-          onDrop: (event) => {
-            event.preventDefault()
-            event.stopPropagation()
-            release()
-            if (disabled) return
-            const files = Array.from(event.dataTransfer?.files ?? [])
-            if (files.length > 0) onFiles(files)
           },
         },
         h('span', { className: 'kb-drop__title' }, t('dropTitle')),

@@ -5,6 +5,17 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 [简体中文](CHANGELOG.zh.md) | English
 
+## [1.2.6](https://github.com/CodfishYao/dsh-knowledge-base-local/releases/tag/1.2.6) - 2026-10-26
+
+### Fixed
+- Panel drop zone now takes over file drags in the capture phase (native listeners on the element, `dropEffect = 'copy'`, propagation stopped), so the shell's document-level handler can no longer rewrite the drop effect or claim the dropped files.
+
+### Documented
+- The desktop app rejects external file drops for the whole window: the cursor stays "no drop" and no `drop` event reaches the page, so drag-and-drop upload cannot work there even with the capture-phase takeover. Recorded under Known limitations with three alternatives — the **Browse…** picker, `<root>/inbox/`, and `node kb.mjs import <folder>`.
+
+### Changed
+- Panel footer reads `dsh-knowledge-base-local · v1.2.6 · 2026-10-26`.
+
 ## [1.2.5](https://github.com/CodfishYao/dsh-knowledge-base-local/releases/tag/1.2.5) - 2026-10-18
 
 ### Fixed

@@ -5,6 +5,17 @@
 
 简体中文 | [English](CHANGELOG.md)
 
+## [1.2.6](https://github.com/CodfishYao/dsh-knowledge-base-local/releases/tag/1.2.6) - 2026-10-26
+
+### 修复
+- 面板拖拽区改为在 capture 阶段接管文件拖拽（元素上的原生监听、`dropEffect = 'copy'`、阻止冒泡），外壳的 document 级处理器不再能改写投放效果或抢走文件。
+
+### 文档
+- 桌面端对整个窗口拒收外部文件拖放：光标保持"禁止"且 `drop` 事件不会到达页面，因此即便插件已在 capture 阶段接管，拖拽上传仍无法工作。已写入「已知限制」，并给出三条替代路径：**「浏览…」**按钮、`<root>/inbox/` 目录、以及 `node kb.mjs import <目录>`。
+
+### 变更
+- 面板底部构建标记显示为 `dsh-knowledge-base-local · v1.2.6 · 2026-10-26`。
+
 ## [1.2.5](https://github.com/CodfishYao/dsh-knowledge-base-local/releases/tag/1.2.5) - 2026-10-18
 
 ### 修复
