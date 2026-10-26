@@ -122,6 +122,8 @@ window.__ModuleLoader__.load({
         recursive: '包含子目录',
         maxDocs: '最多导入',
         startImport: '开始导入',
+        importing: '正在导入…',
+        importTimeout: '导入任务已丢失（Host 可能重启过），请重新开始导入。',
         importDone: '新增 {n} · 去重 {d} · 失败 {f}',
         pasteTitle: '粘贴文本',
         docTitle: '标题',
@@ -317,6 +319,8 @@ window.__ModuleLoader__.load({
         recursive: 'Include subfolders',
         maxDocs: 'Max documents',
         startImport: 'Start import',
+        importing: 'Importing…',
+        importTimeout: 'The import job was lost (the Host may have restarted). Start the import again.',
         importDone: '{n} new · {d} duplicate · {f} failed',
         pasteTitle: 'Paste text',
         docTitle: 'Title',
@@ -636,6 +640,36 @@ window.__ModuleLoader__.load({
   .kb-btn, .kb-save, .kb-ghost, .kb-input, .kb-select, .kb-textarea, .kb-drop {
     transition: none; animation: none;
   }
+}
+
+/* Import progress: the fill width follows the Host's per-file counter; the
+   scanning phase (no file list yet) falls back to an indeterminate sweep. */
+.kb-progress {
+  overflow: hidden;
+  height: 2px;
+  margin-top: 8px;
+  border-radius: 1px;
+  background: var(--dsw-alias-border-l3);
+}
+.kb-progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--dsw-alias-brand-primary);
+  transition: width 240ms ease;
+}
+.kb-progress-fill--indeterminate {
+  width: 35%;
+  transition: none;
+  animation: kb-progress-slide 1.2s ease-in-out infinite alternate;
+}
+@keyframes kb-progress-slide {
+  from { transform: translateX(-70%); }
+  to { transform: translateX(220%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .kb-progress-fill { transition: none; }
+  .kb-progress-fill--indeterminate { width: 100%; opacity: 0.6; animation: none; }
 }
 `
 
@@ -1016,6 +1050,7 @@ window.__ModuleLoader__.load({
       const [query, setQuery] = useState('')
 
       const [upload, setUpload] = useState(null)
+      const [importJob, setImportJob] = useState(null)
       const [shared, setShared] = useState({ collection: '', tags: '' })
       const [folder, setFolder] = useState({ path: '', recursive: true, maxDocs: 200 })
       const [draft, setDraft] = useState({ title: '', text: '' })
@@ -1302,7 +1337,7 @@ window.__ModuleLoader__.load({
         run('folder', async () => {
           if (locked) return notice(t('needUnlock'), 'error')
           if (folder.path.trim() === '') return
-          const value = await post('/import', {
+          const started = await post('/import-start', {
             path: folder.path.trim(),
             recursive: folder.recursive,
             maxDocs: folder.maxDocs,
@@ -1310,8 +1345,32 @@ window.__ModuleLoader__.load({
             tags: shared.tags.trim() || undefined,
             useHeadingTitle: true,
           })
-          notice(fmt(t('importDone'), { n: value.imported, d: value.deduped, f: value.failed }), value.failed > 0 ? 'error' : 'ok')
-          await refreshAll()
+          const jobId = String(started.jobId ?? '')
+          if (jobId === '') throw new Error(t('importTimeout'))
+          setImportJob({ done: 0, total: 0 })
+          try {
+            for (let round = 0; round < 4500; round++) {
+              await new Promise((resolve) => setTimeout(resolve, 400))
+              let snapshot
+              try {
+                snapshot = await api(`/import-progress?jobId=${encodeURIComponent(jobId)}`)
+              } catch (error) {
+                // A restarted Host forgets its jobs; say so instead of polling forever.
+                if (error?.status === 404) throw new Error(t('importTimeout'))
+                throw error
+              }
+              setImportJob({ done: snapshot.done ?? 0, total: snapshot.total ?? 0 })
+              if (!snapshot.finished) continue
+              if (snapshot.error) throw new Error(snapshot.error)
+              const value = snapshot.result ?? { imported: 0, deduped: 0, failed: 0 }
+              notice(fmt(t('importDone'), { n: value.imported, d: value.deduped, f: value.failed }), value.failed > 0 ? 'error' : 'ok')
+              await refreshAll()
+              return
+            }
+            throw new Error(t('importTimeout'))
+          } finally {
+            setImportJob(null)
+          }
         })
 
       const onAddText = () =>
@@ -1439,8 +1498,8 @@ window.__ModuleLoader__.load({
                     void doSearch()
                   }
                 },
-              }),
-              h(Btn, { onClick: doSearch, disabled: busy !== '' }, t('search')),
+              })//,
+              //h(Btn, { onClick: doSearch, disabled: busy !== '' }, t('search')),
             ),
             results ? h('p', { className: 'kb-hint' }, (results.results ?? []).length === 0 ? t('noHits') : fmt(t('hits'), { n: results.total ?? results.results.length })) : null,
           ),
@@ -1607,6 +1666,23 @@ window.__ModuleLoader__.load({
             h(Btn, { onClick: async () => { const picked = await pickDirectory(); if (picked) setFolder({ ...folder, path: picked }) } }, t('pickDir')),
             h(Btn, { kind: 'primary', disabled: busy !== '' || locked || folder.path.trim() === '', onClick: onImportFolder }, busy === 'folder' ? t('saving') : t('startImport')),
           ),
+          importJob
+            ? h('div', {
+                className: 'kb-progress',
+                role: 'progressbar',
+                'aria-label': t('importing'),
+                'aria-valuemin': 0,
+                'aria-valuemax': importJob.total > 0 ? importJob.total : 100,
+                'aria-valuenow': importJob.total > 0 ? importJob.done : undefined,
+              },
+                h('span', {
+                  className: importJob.total > 0 ? 'kb-progress-fill' : 'kb-progress-fill kb-progress-fill--indeterminate',
+                  style: importJob.total > 0
+                    ? { width: `${Math.max(2, Math.round((importJob.done / importJob.total) * 100))}%` }
+                    : undefined,
+                }),
+              )
+            : null,
           h('div', { className: 'kb-group-title' }, t('pasteTitle')),
           h(FieldRow, { label: t('docTitle'), value: draft.title, onChange: (value) => setDraft({ ...draft, title: value }) }),
           h(AreaRow, { label: t('docBody'), help: t('docBodyPlaceholder'), value: draft.text, rows: 6, onChange: (value) => setDraft({ ...draft, text: value }) }),

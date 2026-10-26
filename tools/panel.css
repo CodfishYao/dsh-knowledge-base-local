@@ -214,3 +214,33 @@
     transition: none; animation: none;
   }
 }
+
+/* Import progress: the fill width follows the Host's per-file counter; the
+   scanning phase (no file list yet) falls back to an indeterminate sweep. */
+.kb-progress {
+  overflow: hidden;
+  height: 2px;
+  margin-top: 8px;
+  border-radius: 1px;
+  background: var(--dsw-alias-border-l3);
+}
+.kb-progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--dsw-alias-brand-primary);
+  transition: width 240ms ease;
+}
+.kb-progress-fill--indeterminate {
+  width: 35%;
+  transition: none;
+  animation: kb-progress-slide 1.2s ease-in-out infinite alternate;
+}
+@keyframes kb-progress-slide {
+  from { transform: translateX(-70%); }
+  to { transform: translateX(220%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .kb-progress-fill { transition: none; }
+  .kb-progress-fill--indeterminate { width: 100%; opacity: 0.6; animation: none; }
+}

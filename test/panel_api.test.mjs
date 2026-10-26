@@ -206,6 +206,32 @@ async function main() {
     assert.ok((await readFile(join(root, exported.body.path), 'utf8')).includes('渠道手册'))
     ok('目录批量导入 / 重建索引 / 扫描 / 导出')
 
+    // ---- 4b. background import job reports real per-file progress ---------
+    const jobDir = join(home, 'notes-job')
+    await mkdir(jobDir, { recursive: true })
+    for (const name of ['p1.md', 'p2.md', 'p3.md']) {
+      await writeFile(join(jobDir, name), `# ${name}\n\n进度上报验证。\n`, 'utf8')
+    }
+    const started = await send('/import-start', { path: jobDir, collection: 'bulk', recursive: true, maxDocs: 50 })
+    assert.equal(started.status, 200)
+    assert.ok(typeof started.body.jobId === 'string' && started.body.jobId.length > 0, JSON.stringify(started.body))
+    let snapshot = null
+    for (let attempt = 0; attempt < 400; attempt++) {
+      const polled = await get(`/import-progress?jobId=${encodeURIComponent(started.body.jobId)}`)
+      assert.equal(polled.status, 200)
+      snapshot = polled.body
+      if (snapshot.finished) break
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+    assert.ok(snapshot && snapshot.finished, '后台导入应在超时前完成')
+    assert.equal(snapshot.error, undefined)
+    assert.equal(snapshot.total, 3, JSON.stringify(snapshot))
+    assert.equal(snapshot.done, 3)
+    assert.equal(snapshot.result.imported, 3)
+    const missingJob = await get('/import-progress?jobId=nope')
+    assert.equal(missingJob.status, 404)
+    ok('导入进度：后台任务逐文件上报，可轮询到完成，未知任务 404')
+
     // ---- 5. trash round trip ---------------------------------------------
     await send('/delete', { id: added.body.id })
     const trash = await get('/trash')

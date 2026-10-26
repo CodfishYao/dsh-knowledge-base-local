@@ -22,6 +22,27 @@ const MAX_BODY = 8 * 1024 * 1024
 const UPLOAD_BODY = 96 * 1024 * 1024
 const UPLOAD_MAX_FILES = 200
 
+/**
+ * A folder import can run for minutes, so the panel starts it as a background
+ * job and polls for real per-file progress instead of guessing. Jobs live in
+ * memory only: a Host restart drops them and the panel is told the job is gone
+ * rather than spinning forever.
+ */
+const importJobs = new Map()
+const IMPORT_JOB_TTL_MS = 10 * 60 * 1000
+const IMPORT_JOB_MAX = 32
+
+function pruneImportJobs(now = Date.now()) {
+  for (const [id, job] of importJobs) {
+    if (job.finishedAt !== undefined && now - job.finishedAt > IMPORT_JOB_TTL_MS) importJobs.delete(id)
+  }
+  while (importJobs.size > IMPORT_JOB_MAX) {
+    const oldest = importJobs.keys().next().value
+    if (oldest === undefined) break
+    importJobs.delete(oldest)
+  }
+}
+
 function sendJson(res, status, value) {
   const body = JSON.stringify(value)
   res.writeHead(status, {
@@ -211,6 +232,19 @@ export function createApiHandler({ getStore, runtime, mcpInfo }) {
           return sendJson(res, 200, typeof mcpInfo === 'function' ? mcpInfo(actor) : { enabled: false })
         }
         if (!store.configured) return sendJson(res, 409, { error: '知识库根目录尚未配置', code: 'UNCONFIGURED' })
+        if (route === 'import-progress') {
+          const job = importJobs.get(String(queryOf(url).jobId ?? ''))
+          if (!job) return sendJson(res, 404, { error: '导入任务不存在或已过期', code: 'JOB_NOT_FOUND' })
+          return sendJson(res, 200, {
+            id: job.id,
+            done: job.done,
+            total: job.total,
+            phase: job.phase,
+            finished: job.finished,
+            error: job.error || undefined,
+            result: job.result ?? undefined,
+          })
+        }
         if (route === 'collections') return sendJson(res, 200, { collections: await store.collections(asActor()) })
         if (route === 'trash') {
           store.authorize(asActor(), 'read')
@@ -296,6 +330,40 @@ export function createApiHandler({ getStore, runtime, mcpInfo }) {
           writable()
           const result = body.url ? await store.addUrl(asActor(body)) : await store.add(asActor(body))
           return sendJson(res, 200, result)
+        }
+        if (route === 'import-start') {
+          writable()
+          pruneImportJobs()
+          const jobId = `imp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
+          const job = { id: jobId, done: 0, total: 0, phase: 'scanning', finished: false, error: '', result: null }
+          importJobs.set(jobId, job)
+          const actorInput = asActor(body)
+          // Detached on purpose: the response returns as soon as the job exists and
+          // the store reports each finished file through onProgress.
+          void (async () => {
+            try {
+              job.phase = 'importing'
+              const result = await store.importDirectory({
+                ...actorInput,
+                onProgress: (done, total) => {
+                  job.done = done
+                  job.total = total
+                  job.phase = 'importing'
+                },
+              })
+              job.result = { imported: result.imported, deduped: result.deduped, failed: result.failed, total: result.total }
+              job.done = result.total
+              job.total = result.total
+              job.phase = 'done'
+            } catch (error) {
+              job.error = error instanceof Error ? error.message : String(error)
+              job.phase = 'error'
+            } finally {
+              job.finished = true
+              job.finishedAt = Date.now()
+            }
+          })()
+          return sendJson(res, 200, { jobId, total: 0 })
         }
         if (route === 'import') {
           writable()

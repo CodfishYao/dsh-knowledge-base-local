@@ -49,6 +49,7 @@
   ],
   "scripts": {
     "build": "node scripts/build.js",
+    "prepare": "node scripts/build.js",
     "test": "node test/smoke.mjs && node test/extract.test.mjs && node test/integration.test.mjs && node test/panel_api.test.mjs && node test/danger_ops.test.mjs && node test/host_mcp_mount.test.mjs && node test/mcp.test.mjs",
     "lint:css": "node tools/audit-css.mjs client.js",
     "prepublishOnly": "npm run build && npm test"
