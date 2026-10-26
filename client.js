@@ -948,7 +948,17 @@ window.__ModuleLoader__.load({
     function DropZone({ t, disabled, onFiles, accept }) {
       const [over, setOver] = useState(false)
       const input = useRef(null)
+      // The shell installs document-level drag listeners (ui-attachment/drop-events)
+      // that rewrite dropEffect and claim every drop for the chat composer. Stopping
+      // propagation here keeps this zone's drags private: otherwise the shell's
+      // later handler sets dropEffect='none', Chromium cancels the drop, and no
+      // drop event ever reaches us.
+      const depth = useRef(0)
       const pick = () => { if (!disabled) input.current?.click() }
+      const release = () => {
+        depth.current = 0
+        setOver(false)
+      }
       return h(
         'div',
         {
@@ -963,14 +973,29 @@ window.__ModuleLoader__.load({
               pick()
             }
           },
+          onDragEnter: (event) => {
+            event.preventDefault()
+            event.stopPropagation()
+            if (disabled) return
+            depth.current += 1
+            setOver(true)
+          },
           onDragOver: (event) => {
             event.preventDefault()
-            if (!disabled) setOver(true)
+            event.stopPropagation()
+            if (disabled) return
+            if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
+            if (!over) setOver(true)
           },
-          onDragLeave: () => setOver(false),
+          onDragLeave: (event) => {
+            event.stopPropagation()
+            depth.current = Math.max(0, depth.current - 1)
+            if (depth.current === 0) setOver(false)
+          },
           onDrop: (event) => {
             event.preventDefault()
-            setOver(false)
+            event.stopPropagation()
+            release()
             if (disabled) return
             const files = Array.from(event.dataTransfer?.files ?? [])
             if (files.length > 0) onFiles(files)
